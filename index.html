@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Home-Server | Architecture & Technical Documentation</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <span class="icon">⬢</span>
+        <span class="title">Home-Server Docs</span>
+      </div>
+      <nav class="sidebar-nav">
+        <a href="#overview" class="nav-link active">Overview</a>
+        <a href="#access" class="nav-link">Access & Security</a>
+        <a href="#dns" class="nav-link">Network & DNS</a>
+        <a href="#docker" class="nav-link">Docker Infrastructure</a>
+        <a href="#services" class="nav-link">New Services (Zero-Touch)</a>
+        <a href="#hardware" class="nav-link">Hardware & Power Tuning</a>
+        <a href="#backup" class="nav-link">Backup & Recovery</a>
+        <a href="#monitoring" class="nav-link">Telemetry & Metrics</a>
+      </nav>
+    </aside>
+
+    <div class="sidebar-overlay" id="overlay"></div>
+
+    <main class="main-content">
+      <header class="topbar">
+        <button class="menu-toggle" id="menuToggle" aria-label="Open Menu">☰</button>
+        <span class="badge">Docs v1.0 • September 2026</span>
+      </header>
+
+      <div class="content-wrapper">
+        <section id="overview" class="section">
+          <h1>Home-Server Architecture</h1>
+          <p class="lead">
+            Technical documentation and operational standards for the home infrastructure powered by 
+            <strong>Docker</strong>, <strong>Traefik</strong> reverse proxy, and a secure mesh network.
+          </p>
+          <div class="grid-cards">
+            <div class="card">
+              <h3>Zero-Trust Mesh</h3>
+              <p>Management plane isolation via WireGuard-encrypted overlay networking on Tailscale.</p>
+            </div>
+            <div class="card">
+              <h3>Edge Automation</h3>
+              <p>Dynamic routing via Traefik with automated provisioning and renewal of Let's Encrypt TLS certificates.</p>
+            </div>
+            <div class="card">
+              <h3>Zero-Touch DNS</h3>
+              <p>Scalable domain resolution powered by Cloudflare wildcards and automatic public IP synchronization.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="access" class="section">
+          <h2>1. Access & Security Guidelines</h2>
+          <p>
+            Administrative access enforces a minimal attack surface. Critical management services operate 
+            exclusively within the encrypted overlay mesh network.
+          </p>
+          
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Service / Interface</th>
+                  <th>Environment</th>
+                  <th>Port</th>
+                  <th>Protocol / Auth</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Shell Access (SSH)</td>
+                  <td>Mesh VPN</td>
+                  <td><code>CustomPort</code></td>
+                  <td>Asymmetric Key Pairs (Password Auth Disabled)</td>
+                </tr>
+                <tr>
+                  <td>Portainer Dashboard</td>
+                  <td>Mesh VPN</td>
+                  <td><code>CustomPort</code></td>
+                  <td>HTTPS</td>
+                </tr>
+                <tr>
+                  <td>Traefik Edge Routing</td>
+                  <td>Public</td>
+                  <td><code>80</code> / <code>443</code></td>
+                  <td>HTTP (Redirect) / HTTPS (ACME TLS)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warning">
+            <strong>Perimeter Hardening:</strong> The host firewall (UFW) drops all incoming traffic not explicitly allowed, strictly exposing ports <code>80</code>, <code>443</code>, and the custom administrative SSH port, backed by Fail2Ban for proactive log analysis and dynamic IP banning.
+          </div>
+        </section>
+
+        <section id="dns" class="section">
+          <h2>2. Network Architecture & DNS Resolution</h2>
+          <p>
+            To resolve previous ACME validation failures (such as SERVFAIL and CAA/AAAA query timeouts), authoritative DNS management is delegated to <strong>Cloudflare</strong> in passive mode (<code>DNS Only</code>).
+          </p>
+          <ul>
+            <li><strong>Wildcard Record:</strong> Configured as <code>*.domain.tld</code>, routing any requested subdomain to the router's public IP without manual DNS record intervention.</li>
+            <li><strong>DDNS Sync:</strong> A containerized worker queries and aligns the gateway's public IP address every 5 minutes.</li>
+            <li><strong>Port Forwarding:</strong> The gateway forwards only incoming traffic on ports <code>80</code> and <code>443</code> to the server's local IP address.</li>
+          </ul>
+        </section>
+
+        <section id="docker" class="section">
+          <h2>3. Docker Infrastructure Management</h2>
+          <p>
+            All services operate inside isolated logical networks. The shared virtual bridge <code>traefik-public</code> serves as the single perimeter backbone for containers requiring public HTTPS routing.
+          </p>
+
+          <pre><code># Provision the external bridge network for the reverse proxy
+docker network create traefik-public
+
+# Enforce strict file permissions for ACME cryptographic storage
+chmod 600 acme.json</code></pre>
+
+          <p class="note">
+            Databases and persistent backend storage services are never attached to <code>traefik-public</code>; they reside in isolated internal networks accessible only to their respective backend services.
+          </p>
+        </section>
+
+        <section id="services" class="section">
+          <h2>4. Guidelines for New Services (Zero-Touch)</h2>
+          <p>
+            Deploying a new microservice requires no host port publishing (the direct use of host <code>ports:</code> bindings is prohibited). All routing rules are declared via <strong>Docker Labels</strong>.
+          </p>
+
+          <pre><code>services:
+  app-backend:
+    image: vendor/app:latest
+    container_name: app-backend
+    restart: unless-stopped
+    networks:
+      - traefik-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.app.rule=Host('app.domain.tld')"
+      - "traefik.http.routers.app.entrypoints=websecure"
+      - "traefik.http.routers.app.tls.certresolver=myresolver"
+
+networks:
+  traefik-public:
+    external: true</code></pre>
+        </section>
+
+        <section id="hardware" class="section">
+          <h2>5. Hardware Optimization (Headless Laptop)</h2>
+          <p>
+            When operating on laptop hardware, the host operating system must be tuned to inhibit ACPI sleep triggers and prevent lithium battery degradation.
+          </p>
+
+          <h3>Inhibit Sleep on Lid Close (systemd-logind)</h3>
+          <p>Update <code>/etc/systemd/logind.conf</code> with the following directives:</p>
+          <pre><code>HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore</code></pre>
+
+          <h3>Battery Charge Threshold (80%)</h3>
+          <pre><code># Enforce threshold via sysfs (applied on boot via cron)
+echo 80 | sudo tee /sys/class/power_supply/BAT0/charge_control_end_threshold
+
+# Or configure permanently via /etc/tlp.conf
+START_CHARGE_THRESH_BAT0=75
+STOP_CHARGE_THRESH_BAT0=80</code></pre>
+        </section>
+
+        <section id="backup" class="section">
+          <h2>6. Backup Strategy & Disaster Recovery</h2>
+          <p>
+            The backup pipeline leverages <strong>Rclone</strong> for automated, encrypted offsite synchronization to cloud storage.
+          </p>
+          <ul>
+            <li><strong>Schedule:</strong> Daily automated run at <code>03:00</code> AM via cron.</li>
+            <li><strong>Scope:</strong> Persistent database volumes, environment configurations (<code>.env</code>), certificate vaults (<code>acme.json</code>), and firewall state.</li>
+            <li><strong>Retention Policy:</strong> Automatic purge of offsite archives older than 7 days.</li>
+            <li><strong>Recovery:</strong> Interactive restoration workflow staged in an isolated, secure directory at <code>/tmp/server_restore</code>.</li>
+          </ul>
+        </section>
+
+        <section id="monitoring" class="section">
+          <h2>7. Telemetry & Hardware Metrics</h2>
+          <p>
+            A lightweight Python daemon polls core hardware metrics every minute and stores historical logs in structured CSV format (<code>laptop_metrics.csv</code>):
+          </p>
+          <ul>
+            <li>CPU utilization (%)</li>
+            <li>RAM allocation & capacity (%)</li>
+            <li>Motherboard thermal sensors (°C)</li>
+          </ul>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/script.js"></script>
+</body>
+</html>
