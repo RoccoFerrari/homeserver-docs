@@ -252,6 +252,31 @@ li {
   margin-bottom: 6px;
 }
 
+/* Diagram Styling */
+.diagram-container {
+  margin: 28px 0;
+  padding: 16px;
+  background-color: var(--code-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  text-align: center;
+}
+
+.architecture-diagram {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.diagram-caption {
+  margin-top: 12px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 /* Mobile Responsive */
 @media (max-width: 850px) {
   .sidebar {
