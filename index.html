@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Home-Server | Architecture & Technical Documentation</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <title>Home-Server Docs</title>
+  <meta name="description" content="Architecture and operations handbook for a Docker home server behind a Cloudflare Tunnel, administered over Tailscale." />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
   <div class="layout">
@@ -18,204 +19,480 @@
       </div>
       <nav class="sidebar-nav">
         <a href="#overview" class="nav-link active">Overview</a>
-        <a href="#access" class="nav-link">Access & Security</a>
-        <a href="#dns" class="nav-link">Network & DNS</a>
-        <a href="#docker" class="nav-link">Docker Infrastructure</a>
-        <a href="#services" class="nav-link">New Services (Zero-Touch)</a>
-        <a href="#hardware" class="nav-link">Hardware & Power Tuning</a>
-        <a href="#backup" class="nav-link">Backup & Recovery</a>
-        <a href="#monitoring" class="nav-link">Telemetry & Metrics</a>
+        <a href="#access" class="nav-link"><span>01</span>Access &amp; Security</a>
+        <a href="#dns" class="nav-link"><span>02</span>Network &amp; DNS</a>
+        <a href="#docker" class="nav-link"><span>03</span>Docker Infrastructure</a>
+        <a href="#operations" class="nav-link"><span>04</span>Operations</a>
+        <a href="#services" class="nav-link"><span>05</span>New Services</a>
+        <a href="#design" class="nav-link"><span>06</span>Design Principles</a>
+        <a href="#backup" class="nav-link"><span>07</span>Backup &amp; Recovery</a>
+        <a href="#monitoring" class="nav-link"><span>08</span>Monitoring &amp; Alerts</a>
+        <a href="#components" class="nav-link"><span>09</span>Core Components</a>
       </nav>
+      <p class="sidebar-foot">Sensitive values are replaced with <code>&lt;placeholders&gt;</code>.</p>
     </aside>
 
     <div class="sidebar-overlay" id="overlay"></div>
 
     <main class="main-content">
       <header class="topbar">
-        <button class="menu-toggle" id="menuToggle" aria-label="Open Menu">☰</button>
-        <span class="badge">Docs v1.0 • September 2026</span>
+        <button class="menu-toggle" id="menuToggle" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">☰</button>
+        <span class="badge">Docs v2.0 · October 2026</span>
       </header>
 
       <div class="content-wrapper">
-        <section id="overview" class="section">
+        <section id="overview" class="section hero">
+          <p class="eyebrow">Architecture &amp; Operations Handbook</p>
           <h1>Home-Server Architecture</h1>
           <p class="lead">
-            Technical documentation and operational standards for the home infrastructure powered by 
-            <strong>Docker</strong>, <strong>Traefik</strong> reverse proxy, and a secure mesh network.
+            A Docker-based home server with <strong>no inbound ports open to the Internet</strong>. Public traffic arrives only through
+            an outbound <strong>Cloudflare Tunnel</strong>, <strong>Traefik</strong> routes it to containers, and administration
+            runs over a private <strong>Tailscale</strong> mesh.
           </p>
+          <div class="stats">
+            <div><strong>0</strong><span>inbound ports exposed</span></div>
+            <div><strong>1</strong><span>public entry point</span></div>
+            <div><strong>15 s</strong><span>metrics resolution</span></div>
+            <div><strong>7 days</strong><span>offsite backup retention</span></div>
+          </div>
           <div class="grid-cards">
             <div class="card">
-              <h3>Zero-Trust Mesh</h3>
-              <p>Management plane isolation via WireGuard-encrypted overlay networking on Tailscale.</p>
+              <h3>Tunnel-only ingress</h3>
+              <p>cloudflared opens outbound connections to Cloudflare. No port forwarding, and the home IP never appears in DNS.</p>
             </div>
             <div class="card">
-              <h3>Edge Automation</h3>
-              <p>Dynamic routing via Traefik with automated provisioning and renewal of Let's Encrypt TLS certificates.</p>
+              <h3>Zero-trust admin plane</h3>
+              <p>SSH and Portainer are reachable only over the WireGuard-based Tailscale mesh. Admin panels sit behind Cloudflare Access.</p>
             </div>
             <div class="card">
-              <h3>Zero-Touch DNS</h3>
-              <p>Scalable domain resolution powered by Cloudflare wildcards and automatic public IP synchronization.</p>
+              <h3>Zero-touch DNS</h3>
+              <p>Proxied wildcard records plus wildcard Let's Encrypt certificates mean a new service needs only Docker labels.</p>
+            </div>
+            <div class="card">
+              <h3>Everything as code</h3>
+              <p>Docker Compose for services, Terraform for Cloudflare, and one <code>start.sh</code> script to bring it all up.</p>
             </div>
           </div>
         </section>
 
         <section id="access" class="section">
-          <h2>1. Access & Security Guidelines</h2>
+          <h2><span class="num">01</span>Access &amp; Security</h2>
+
+          <h3>Access and connectivity</h3>
           <p>
-            Administrative access enforces a minimal attack surface. Critical management services operate 
-            exclusively within the encrypted overlay mesh network.
+            The node is reachable for administration only through Tailscale, which gives it a static private address
+            (<code>&lt;tailnet-ip&gt;</code>). No administrative port is reachable from the Internet. Web panels published through
+            the tunnel (Traefik dashboard and Grafana) are protected by <strong>Cloudflare Access</strong>, which authenticates the
+            administrator at the edge before any request reaches the server.
           </p>
-          
+
           <div class="table-container">
             <table>
               <thead>
-                <tr>
-                  <th>Service / Interface</th>
-                  <th>Environment</th>
-                  <th>Port</th>
-                  <th>Protocol / Auth</th>
-                </tr>
+                <tr><th>Interface</th><th>Reachable from</th><th>Port</th><th>Authentication</th></tr>
               </thead>
               <tbody>
-                <tr>
-                  <td>Shell Access (SSH)</td>
-                  <td>Mesh VPN</td>
-                  <td><code>CustomPort</code></td>
-                  <td>Asymmetric Key Pairs (Password Auth Disabled)</td>
-                </tr>
-                <tr>
-                  <td>Portainer Dashboard</td>
-                  <td>Mesh VPN</td>
-                  <td><code>CustomPort</code></td>
-                  <td>HTTPS</td>
-                </tr>
-                <tr>
-                  <td>Traefik Edge Routing</td>
-                  <td>Public</td>
-                  <td><code>80</code> / <code>443</code></td>
-                  <td>HTTP (Redirect) / HTTPS (ACME TLS)</td>
-                </tr>
+                <tr><td>SSH</td><td>Tailscale only (<code>tailscale0</code>)</td><td><code>&lt;ssh-port&gt;</code></td><td>Key pairs only, passwords disabled</td></tr>
+                <tr><td>Portainer</td><td>Tailscale only</td><td><code>&lt;portainer-port&gt;</code></td><td>HTTPS + Portainer login</td></tr>
+                <tr><td>Traefik dashboard</td><td>Cloudflare Tunnel</td><td>—</td><td>Cloudflare Access (OTP) + Basic Auth</td></tr>
+                <tr><td>Grafana</td><td>Cloudflare Tunnel</td><td>—</td><td>Cloudflare Access (OTP) + Grafana login</td></tr>
+                <tr><td>Public services</td><td>Cloudflare Tunnel</td><td>—</td><td>Per application</td></tr>
               </tbody>
             </table>
           </div>
 
+          <p>A local SSH alias keeps the custom port, user and key out of muscle memory, so a session starts with <code>ssh homeserver</code>:</p>
+          <pre data-lang="~/.ssh/config"><code>Host homeserver
+    HostName     &lt;tailnet-ip&gt;
+    User         &lt;admin-user&gt;
+    Port         &lt;ssh-port&gt;
+    IdentityFile ~/.ssh/&lt;private-key&gt;</code></pre>
+
+          <h3>Hardening and perimeter defence</h3>
+          <ol class="steps">
+            <li><strong>No exposed surface.</strong> Public traffic reaches the server only through the Cloudflare Tunnel. The router has no port-forwarding rules and the home IP is in no DNS record, so it can be neither discovered from the domains nor contacted directly.</li>
+            <li><strong>UFW, default deny.</strong> The only exception is SSH, and only on the VPN interface.</li>
+            <li><strong>Fail2Ban.</strong> Watches system logs and bans source IPs after repeated failed attempts.</li>
+          </ol>
+          <pre data-lang="shell"><code>sudo ufw default deny incoming
+sudo ufw allow in on tailscale0 to any port &lt;ssh-port&gt; proto tcp</code></pre>
           <div class="callout warning">
-            <strong>Perimeter Hardening:</strong> The host firewall (UFW) drops all incoming traffic not explicitly allowed, strictly exposing ports <code>80</code>, <code>443</code>, and the custom administrative SSH port, backed by Fail2Ban for proactive log analysis and dynamic IP banning.
+            <strong>Never publish container ports.</strong> Ports 80 and 443 are no longer opened or published. Docker writes published ports straight into iptables, which bypasses UFW and would expose the home IP again.
           </div>
         </section>
 
         <section id="dns" class="section">
-          <h2>2. Network Architecture & DNS Resolution</h2>
-          <p>
-            The diagram below illustrates the end-to-end traffic flow, physical boundary isolation, 
-            and the zero-trust administrative routing model:
-          </p>
+          <h2><span class="num">02</span>Network &amp; DNS</h2>
 
-          <div class="diagram-container">
-            <img 
-              src="assets/architecture-diagram.svg" 
-              alt="Home-Server Detailed Network and Docker Architecture Diagram" 
-              class="architecture-diagram"
-              loading="lazy"
-            />
-            <p class="diagram-caption">Figure 1: Comprehensive Edge, Mesh, and Docker network topology.</p>
+          <h3>How DNS evolved</h3>
+          <div class="timeline">
+            <div class="tl-item">
+              <span class="tl-tag old">v0 · retired</span>
+              <h4>Registrar CNAME → DuckDNS</h4>
+              <p>DuckDNS answered ACME queries unreliably (SERVFAIL, CAA/AAAA timeouts), so Let's Encrypt certificates could not be issued.</p>
+            </div>
+            <div class="tl-item">
+              <span class="tl-tag old">v1 · retired</span>
+              <h4>Cloudflare DNS Only + DDNS + port forwarding</h4>
+              <p>A wildcard pointed at an anchor record updated by <code>cloudflare-ddns</code>. This exposed the home IP to anyone querying DNS, tied it to the domains through the certificate on 443, and was blocked by corporate firewalls that score residential IPs.</p>
+            </div>
+            <div class="tl-item current">
+              <span class="tl-tag">v2 · current</span>
+              <h4>Cloudflare Tunnel</h4>
+              <p>Each zone has a proxied wildcard (<code>*.example.com</code>) and optionally the apex, both CNAMEs to <code>&lt;id&gt;.cfargotunnel.com</code>. Clients resolve Cloudflare anycast addresses. No record contains the home IP, and DDNS is no longer needed.</p>
+            </div>
           </div>
-          
-          <p>
-            To resolve previous ACME validation failures (such as SERVFAIL and CAA/AAAA query timeouts), authoritative DNS management is delegated to <strong>Cloudflare</strong> in passive mode (<code>DNS Only</code>).
-          </p>
-          <ul>
-            <li><strong>Wildcard Record:</strong> Configured as <code>*.domain.tld</code>, routing any requested subdomain to the router's public IP without manual DNS record intervention.</li>
-            <li><strong>DDNS Sync:</strong> A containerized worker queries and aligns the gateway's public IP address every 5 minutes.</li>
-            <li><strong>Port Forwarding:</strong> The gateway forwards only incoming traffic on ports <code>80</code> and <code>443</code> to the server's local IP address.</li>
-          </ul>
+
+          <div class="callout info">
+            <strong>One subdomain level only.</strong> Cloudflare's free Universal SSL certificate covers the apex and one subdomain level. Use names like <code>app-api.example.com</code>, never <code>api.app.example.com</code>.
+          </div>
+
+          <h3>Inbound traffic flow</h3>
+          <ol class="steps">
+            <li><strong>Resolve.</strong> A client asks for <code>app.example.com</code>. Cloudflare answers with its own anycast addresses.</li>
+            <li><strong>Edge.</strong> TLS ends at the nearest Cloudflare node with the zone's edge certificate. Managed WAF, DDoS mitigation, the HTTPS redirect and, for admin panels, Cloudflare Access apply here.</li>
+            <li><strong>Tunnel.</strong> Cloudflare forwards the request through the tunnel. <code>cloudflared</code> opened it outbound (QUIC on 7844, falling back to HTTP/2 on 443), so the router needs no forwarding rules.</li>
+            <li><strong>Route.</strong> <code>cloudflared</code> hands the request to <code>https://traefik:443</code> on <code>traefik-public</code> and verifies Traefik's wildcard certificate. Traefik matches the <code>Host</code> header against Docker labels. The real visitor IP arrives in <code>CF-Connecting-IP</code>.</li>
+          </ol>
+
+          <figure class="diagram-container">
+            <img src="assets/architecture-diagram.svg" alt="Architecture diagram: visitor to Cloudflare edge, through an outbound tunnel to cloudflared, then Traefik, then services and isolated databases. The admin laptop reaches SSH and Portainer over Tailscale. Monitoring alerts go to Telegram and backups go to encrypted cloud storage." class="architecture-diagram" loading="lazy" />
+            <figcaption class="diagram-caption">Figure 1: Public ingress over Cloudflare Tunnel, administration over Tailscale, and Docker network isolation.</figcaption>
+          </figure>
         </section>
 
         <section id="docker" class="section">
-          <h2>3. Docker Infrastructure Management</h2>
+          <h2><span class="num">03</span>Docker Infrastructure</h2>
+
+          <h3>Layers and responsibilities</h3>
+          <div class="grid-cards">
+            <div class="card">
+              <h3>Edge</h3>
+              <p><code>cloudflared</code> keeps the tunnel up. Traefik routes, terminates TLS and renews certificates through ACME DNS-01. Cloudflare itself is defined in Terraform under <code>cloudflare/</code>.</p>
+            </div>
+            <div class="card">
+              <h3>Business services</h3>
+              <p>Isolated containers reachable only through the reverse proxy, with no direct path to the outside.</p>
+            </div>
+          </div>
+
+          <h3>Virtual network topology</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Network</th><th>Members</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><code>traefik-public</code></td><td>cloudflared, Traefik, exposed services, Grafana</td><td>Shared bridge for anything that must be routed</td></tr>
+                <tr><td>per-stack internal</td><td>Backend services, databases</td><td>Data stores are never attached to <code>traefik-public</code></td></tr>
+                <tr><td><code>monitoring_internal</code></td><td>Prometheus, Node Exporter, Alertmanager</td><td>Keeps metrics inside the Docker daemon</td></tr>
+                <tr><td><code>tunnel_metrics</code></td><td>cloudflared, Prometheus</td><td>Created by cloudflared, declared <code>external</code> by monitoring</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <pre data-lang="shell"><code># One-time: create the shared proxy network
+docker network create traefik-public</code></pre>
+          <p class="note"><code>tunnel_metrics</code> is external to the monitoring stack, so <code>cloudflared</code> must start first. <code>start.sh</code> guarantees this through its alphabetical start order.</p>
+
+          <h3>Certificates and key material</h3>
           <p>
-            All services operate inside isolated logical networks. The shared virtual bridge <code>traefik-public</code> serves as the single perimeter backbone for containers requiring public HTTPS routing.
+            Traefik gets Let's Encrypt certificates through the <strong>DNS-01</strong> challenge. It creates a temporary TXT record through
+            the Cloudflare API with a token (<code>CF_DNS_API_TOKEN</code>) limited to <code>Zone:DNS:Edit</code> on the managed zones.
+            Unlike the old TLS-ALPN-01 challenge, port 443 does not need to be reachable, and wildcards are possible. One certificate per
+            zone covers the apex and <code>*.zone</code>, which also keeps service names out of public Certificate Transparency logs.
+          </p>
+          <pre data-lang="shell"><code>chmod 600 acme.json   # done automatically by start.sh on creation
+ls -l acme.json       # must show -rw-------</code></pre>
+        </section>
+
+        <section id="operations" class="section">
+          <h2><span class="num">04</span>Operations</h2>
+
+          <h3>Shutdown and maintenance</h3>
+          <p>Use <code>sudo shutdown now</code> for a full stop. Containers get proper termination signals, and restart policies bring them back on boot. To pause a single service, stop it from its own directory:</p>
+          <pre data-lang="shell"><code>cd ~/homeserver-config/services/&lt;service&gt;
+docker compose stop</code></pre>
+
+          <h3>Infrastructure as code</h3>
+          <p>The whole infrastructure lives in the <code>homeserver-config</code> Git repository. <code>start.sh</code> walks <code>services/</code>, loads each <code>.env</code> and creates or updates the containers.</p>
+          <pre data-lang="shell"><code>./start.sh                      # everything
+./start.sh -c traefik &lt;service&gt; # only selected containers
+./start.sh -c monitoring        # only the observability stack
+./start.sh -s backups           # only the backup scripts</code></pre>
+
+          <h3>Moving the server</h3>
+          <p>
+            Neither ingress (outbound tunnel) nor administration (Tailscale) depends on the local or public IP, so the server only needs Internet access.
+            After a move, <code>cloudflared</code> and Tailscale reconnect on their own. When switching from Wi-Fi to Ethernet, <code>eth0</code> gets a new DHCP lease
+            with no side effects. Disable the radio to avoid routing ambiguity with <code>sudo nmcli radio wifi off</code>. If the new network
+            blocks QUIC, <code>cloudflared</code> falls back to HTTP/2 over 443.
           </p>
 
-          <pre><code># Provision the external bridge network for the reverse proxy
-docker network create traefik-public
-
-# Enforce strict file permissions for ACME cryptographic storage
-chmod 600 acme.json</code></pre>
-
-          <p class="note">
-            Databases and persistent backend storage services are never attached to <code>traefik-public</code>; they reside in isolated internal networks accessible only to their respective backend services.
-          </p>
+          <h3>Headless laptop tuning</h3>
+          <div class="split">
+            <div>
+              <h4>Ignore the lid switch</h4>
+              <pre data-lang="/etc/systemd/logind.conf"><code>HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore</code></pre>
+              <pre data-lang="shell"><code># may drop the current SSH session
+sudo systemctl restart systemd-logind</code></pre>
+            </div>
+            <div>
+              <h4>Cap charge at 80%</h4>
+              <pre data-lang="root crontab"><code>@reboot echo 80 &gt; /sys/class/power_supply/BAT0/charge_control_end_threshold</code></pre>
+              <pre data-lang="/etc/tlp.conf (if TLP is used)"><code>START_CHARGE_THRESH_BAT0=75
+STOP_CHARGE_THRESH_BAT0=80</code></pre>
+            </div>
+          </div>
         </section>
 
         <section id="services" class="section">
-          <h2>4. Guidelines for New Services (Zero-Touch)</h2>
-          <p>
-            Deploying a new microservice requires no host port publishing (the direct use of host <code>ports:</code> bindings is prohibited). All routing rules are declared via <strong>Docker Labels</strong>.
-          </p>
+          <h2><span class="num">05</span>Guidelines for New Services</h2>
 
-          <pre><code>services:
-  app-backend:
-    image: vendor/app:latest
-    container_name: app-backend
-    restart: unless-stopped
+          <h3>Rules</h3>
+          <ul class="checklist">
+            <li>No <code>ports:</code> mappings, ever. Traefik follows this rule too: the tunnel is the only public entry point.</li>
+            <li>Attach the container to the external <code>traefik-public</code> network.</li>
+            <li>Declare all routing with Traefik <strong>Docker labels</strong>.</li>
+            <li>Use a first-level subdomain (<code>app.example.com</code> or <code>app-api.example.com</code>).</li>
+            <li>Read the visitor IP from <code>CF-Connecting-IP</code>. The last <code>X-Forwarded-For</code> hop is <code>cloudflared</code>.</li>
+            <li>Keep the service's <code>.env</code> out of version control.</li>
+          </ul>
+
+          <h3>Zero-touch deployment</h3>
+          <ol class="steps">
+            <li>Create <code>services/&lt;service&gt;/</code> with a git-ignored <code>.env</code>.</li>
+            <li>Write <code>docker-compose.yml</code> joined to <code>traefik-public</code> with a <code>Host()</code> label.</li>
+            <li>Run <code>./start.sh -c &lt;service&gt;</code>. Traefik picks up the route and serves it with the zone's wildcard certificate from <code>acme.json</code>. No DNS or Terraform change is needed.</li>
+            <li><em>Admin panels only:</em> add the hostname to Terraform's <code>protected_hosts</code> so Cloudflare Access protects it.</li>
+          </ol>
+
+          <pre data-lang="docker-compose.yml"><code>services:
+  my-new-api:
+    image: my-api-image
     networks:
-      - traefik-public
+      - web_public            # proxy network
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.app.rule=Host('app.domain.tld')"
-      - "traefik.http.routers.app.entrypoints=websecure"
-      - "traefik.http.routers.app.tls.certresolver=myresolver"
+      - "traefik.http.routers.my-api.rule=Host(`api2.example.com`)"
+      - "traefik.http.routers.my-api.entrypoints=websecure"
+      - "traefik.http.routers.my-api.tls.certresolver=myresolver"
+
+networks:
+  web_public:
+    external: true
+    name: traefik-public      # pre-existing network</code></pre>
+        </section>
+
+        <section id="design" class="section">
+          <h2><span class="num">06</span>Design Principles</h2>
+          <div class="grid-cards">
+            <div class="card">
+              <h3>Zero-trust networking</h3>
+              <p>No actor is implicitly trusted. The server accepts no inbound connections. Public traffic arrives over the outbound tunnel, and admin traffic over Tailscale.</p>
+            </div>
+            <div class="card">
+              <h3>Explicit segmentation</h3>
+              <p>Containers can only talk when they are declared on the same network.</p>
+            </div>
+            <div class="card">
+              <h3>End-to-end encryption</h3>
+              <p>Edge certificate to Cloudflare, encrypted tunnel, then verified HTTPS from cloudflared to Traefik (SSL <em>Full (strict)</em>). Apps listen in plain HTTP on internal ports such as 8080.</p>
+            </div>
+            <div class="card">
+              <h3>Declarative and lean</h3>
+              <p>YAML and Terraform rule out configuration drift, and the environment rebuilds in minutes. Multi-stage images are often under 20 MB.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="backup" class="section">
+          <h2><span class="num">07</span>Backup &amp; Disaster Recovery</h2>
+          <div class="table-container">
+            <table>
+              <tbody>
+                <tr><th scope="row">Engine</th><td>Rclone to encrypted offsite cloud storage</td></tr>
+                <tr><th scope="row">Schedule</th><td>Daily at <code>03:00</code> via cron</td></tr>
+                <tr><th scope="row">Scope</th><td>Database volumes, every <code>.env</code>, Terraform secrets in <code>cloudflare/</code> (<code>.env</code>, <code>terraform.tfvars</code>, <code>backend.hcl</code>), <code>acme.json</code>, SSH public keys, UFW rules, Fail2Ban config</td></tr>
+                <tr><th scope="row">Not included</th><td>Terraform state, which already lives in a private R2 bucket</td></tr>
+                <tr><th scope="row">Retention</th><td>Remote archives older than 7 days are purged automatically</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <pre data-lang="shell"><code>./scripts/backups/init.sh backup    # on-demand restore point
+./scripts/backups/init.sh restore   # interactive: pick an archive</code></pre>
+          <p>Restore downloads the chosen archive into an isolated temporary directory, then puts back only the relevant application data. It never overwrites sensitive system files.</p>
+        </section>
+
+        <section id="monitoring" class="section">
+          <h2><span class="num">08</span>Monitoring &amp; Alerts</h2>
+          <p>The old Python-plus-CSV cron script has been replaced by a containerised observability stack:</p>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Component</th><th>Role</th><th>Network</th></tr></thead>
+              <tbody>
+                <tr><td>Node Exporter</td><td>Host metrics from the kernel</td><td><code>monitoring_internal</code></td></tr>
+                <tr><td>Prometheus</td><td>Time-series DB, 15 s scrape interval, rule evaluation</td><td><code>monitoring_internal</code>, <code>tunnel_metrics</code></td></tr>
+                <tr><td>Grafana</td><td>Dashboards for CPU, RAM, temperatures and volumes</td><td><code>traefik-public</code> (behind Cloudflare Access)</td></tr>
+                <tr><td>Alertmanager</td><td>Deduplicates alerts and routes them to Telegram</td><td><code>monitoring_internal</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Alert rules</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Alert</th><th>Condition</th><th>For</th><th>Severity</th></tr></thead>
+              <tbody>
+                <tr><td>HighCpuLoad</td><td>CPU &gt; 90%</td><td>5m</td><td><span class="pill warn">warning</span></td></tr>
+                <tr><td>HighTemperature</td><td>sensor &gt; 85 °C</td><td>3m</td><td><span class="pill crit">critical</span></td></tr>
+                <tr><td>LowAvailableMemory</td><td>available RAM &lt; 10%</td><td>5m</td><td><span class="pill warn">warning</span></td></tr>
+                <tr><td>LowDiskSpace</td><td>free space on <code>/</code> &lt; 15%</td><td>10m</td><td><span class="pill crit">critical</span></td></tr>
+                <tr><td>InstanceDown</td><td><code>up == 0</code></td><td>3m</td><td><span class="pill crit">critical</span></td></tr>
+                <tr><td>CloudflareTunnelDown</td><td><code>cloudflared_tunnel_ha_connections &lt; 1</code></td><td>2m</td><td><span class="pill crit">critical</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <details>
+            <summary>Show the full rules file</summary>
+            <pre data-lang="alert.rules.yml"><code>groups:
+  - name: HardwareAlerts
+    rules:
+      - alert: HighCpuLoad
+        expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) &gt; 90
+        for: 5m
+        labels: { severity: warning }
+      - alert: HighTemperature
+        expr: node_hwmon_temp_celsius &gt; 85
+        for: 3m
+        labels: { severity: critical }
+      - alert: LowAvailableMemory
+        expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 &lt; 10
+        for: 5m
+        labels: { severity: warning }
+      - alert: LowDiskSpace
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 &lt; 15
+        for: 10m
+        labels: { severity: critical }
+      - alert: InstanceDown
+        expr: up == 0
+        for: 3m
+        labels: { severity: critical }
+  - name: TunnelAlerts
+    rules:
+      - alert: CloudflareTunnelDown
+        expr: cloudflared_tunnel_ha_connections &lt; 1
+        for: 2m
+        labels: { severity: critical }</code></pre>
+          </details>
+          <div class="callout warning">
+            <strong>Secrets stay local.</strong> The Telegram bot token and chat ID live in protected, git-ignored files, together with every <code>.env</code>.
+          </div>
+        </section>
+
+        <section id="components" class="section">
+          <h2><span class="num">09</span>Core Components</h2>
+
+          <h3>Tailscale: private zero-trust network</h3>
+          <p>A WireGuard-based mesh overlay that gives the server a static tailnet IP and serves as the only channel for administration. SSH (allowed by UFW only on <code>tailscale0</code>) and Portainer are unreachable from the Internet.</p>
+
+          <h3>Traefik: edge routing and reverse proxy</h3>
+          <p>
+            Traefik receives traffic from <code>cloudflared</code> and routes it by <code>Host</code> header and Docker labels. It terminates TLS and gets per-zone wildcard
+            certificates through DNS-01, which <code>cloudflared</code> then verifies. It <strong>publishes no host ports</strong>, mounts the Docker socket read-only and runs with
+            <code>no-new-privileges</code>. During the tunnel migration, a temporary, untracked <code>docker-compose.override.yml</code> republished 80/443 (see <code>cloudflare/README.md</code>).
+          </p>
+          <details>
+            <summary>Show the Traefik compose file</summary>
+            <pre data-lang="services/traefik/docker-compose.yml"><code>services:
+  traefik:
+    image: traefik:v3.7
+    container_name: traefik
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # No published ports: traffic arrives only from cloudflared on traefik-public.
+    # (Docker-published ports would bypass UFW and re-expose the home IP.)
+    environment:
+      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN}   # Zone:DNS:Edit only, for DNS-01
+    networks:
+      - traefik-public
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./acme.json:/acme.json
+    command:
+      - "--api.dashboard=true"
+      - "--log.level=INFO"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=traefik-public"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
+      - "--certificatesresolvers.myresolver.acme.dnschallenge=true"
+      - "--certificatesresolvers.myresolver.acme.dnschallenge.provider=cloudflare"
+      - "--certificatesresolvers.myresolver.acme.dnschallenge.resolvers=1.1.1.1:53,1.0.0.1:53"
+      - "--certificatesresolvers.myresolver.acme.email=${ACME_EMAIL}"
+      - "--certificatesresolvers.myresolver.acme.storage=/acme.json"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dashboard.rule=Host(`traefik.${DOMAIN}`)"
+      - "traefik.http.routers.dashboard.service=api@internal"
+      - "traefik.http.routers.dashboard.entrypoints=websecure"
+      - "traefik.http.routers.dashboard.tls.certresolver=myresolver"
+      # Wildcard certs (apex + one level) for both zones; also the name cloudflared verifies
+      - "traefik.http.routers.dashboard.tls.domains[0].main=${DOMAIN}"
+      - "traefik.http.routers.dashboard.tls.domains[0].sans=*.${DOMAIN}"
+      - "traefik.http.routers.dashboard.tls.domains[1].main=${SECOND_DOMAIN}"
+      - "traefik.http.routers.dashboard.tls.domains[1].sans=*.${SECOND_DOMAIN}"
+      - "traefik.http.middlewares.auth.basicauth.users=${TRAEFIK_DASHBOARD_CREDENTIALS}"
+      - "traefik.http.routers.dashboard.middlewares=auth"
 
 networks:
   traefik-public:
     external: true</code></pre>
-        </section>
+          </details>
 
-        <section id="hardware" class="section">
-          <h2>5. Hardware Optimization (Headless Laptop)</h2>
+          <h3>Portainer: visual management</h3>
+          <p>Complements the IaC workflow with live container status, logs, resource usage and network inspection. It is reachable only over HTTPS on the tailnet IP (<code>&lt;portainer-port&gt;</code>).</p>
+
+          <h3>Cloudflare: DNS, tunnel and edge security</h3>
           <p>
-            When operating on laptop hardware, the host operating system must be tuned to inhibit ACPI sleep triggers and prevent lithium battery degradation.
+            Cloudflare is the authoritative DNS provider and the only public entry point. Every public record is <strong>proxied</strong> (orange cloud), which hides the origin
+            and enables caching, DDoS mitigation and the WAF. Zone settings: SSL <em>Full (strict)</em>, forced HTTPS, minimum TLS 1.2, TLS 1.3, HTTP/3 and HSTS. An edge
+            rate-limiting rule protects a public GraphQL endpoint alongside the application's own limit. Bot Fight Mode stays off because it would block legitimate API clients.
           </p>
 
-          <h3>Inhibit Sleep on Lid Close (systemd-logind)</h3>
-          <p>Update <code>/etc/systemd/logind.conf</code> with the following directives:</p>
-          <pre><code>HandleLidSwitch=ignore
-HandleLidSwitchExternalPower=ignore
-HandleLidSwitchDocked=ignore</code></pre>
+          <div class="grid-cards">
+            <div class="card">
+              <h3>Tunnel</h3>
+              <p>Remotely managed: ingress rules live in Terraform and the container gets only <code>TUNNEL_TOKEN</code>. The apex and wildcard of each zone go to <code>https://traefik:443</code> with <code>originServerName</code> set to the zone. Anything else gets a 404.</p>
+            </div>
+            <div class="card">
+              <h3>Access</h3>
+              <p>Free Zero Trust plan. Only admin email addresses get in, verified by a one-time PIN, with 24 h sessions. Traefik's Basic Auth stays on as a second layer.</p>
+            </div>
+            <div class="card">
+              <h3>Terraform</h3>
+              <p>Tunnel, DNS, zone settings, rate limiting and Access live in <code>cloudflare/</code>. State is in a private R2 bucket. <code>./tf.sh plan|apply</code> runs a pinned Terraform container. Rollback: <code>origin_mode = "direct"</code>.</p>
+            </div>
+          </div>
 
-          <h3>Battery Charge Threshold (80%)</h3>
-          <pre><code># Enforce threshold via sysfs (applied on boot via cron)
-echo 80 | sudo tee /sys/class/power_supply/BAT0/charge_control_end_threshold
-
-# Or configure permanently via /etc/tlp.conf
-START_CHARGE_THRESH_BAT0=75
-STOP_CHARGE_THRESH_BAT0=80</code></pre>
-        </section>
-
-        <section id="backup" class="section">
-          <h2>6. Backup Strategy & Disaster Recovery</h2>
-          <p>
-            The backup pipeline leverages <strong>Rclone</strong> for automated, encrypted offsite synchronization to cloud storage.
-          </p>
-          <ul>
-            <li><strong>Schedule:</strong> Daily automated run at <code>03:00</code> AM via cron.</li>
-            <li><strong>Scope:</strong> Persistent database volumes, environment configurations (<code>.env</code>), certificate vaults (<code>acme.json</code>), and firewall state.</li>
-            <li><strong>Retention Policy:</strong> Automatic purge of offsite archives older than 7 days.</li>
-            <li><strong>Recovery:</strong> Interactive restoration workflow staged in an isolated, secure directory at <code>/tmp/server_restore</code>.</li>
-          </ul>
-        </section>
-
-        <section id="monitoring" class="section">
-          <h2>7. Telemetry & Hardware Metrics</h2>
-          <p>
-            A lightweight Python daemon polls core hardware metrics every minute and stores historical logs in structured CSV format (<code>laptop_metrics.csv</code>):
-          </p>
-          <ul>
-            <li>CPU utilization (%)</li>
-            <li>RAM allocation & capacity (%)</li>
-            <li>Motherboard thermal sensors (°C)</li>
-          </ul>
+          <pre data-lang="services/cloudflared/docker-compose.yml"><code>services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.9.3
+    container_name: cloudflared
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    command: ["tunnel", "--no-autoupdate", "--metrics=0.0.0.0:2000", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    networks:
+      - traefik-public
+      - tunnel_metrics</code></pre>
+          <p class="note">The <code>cloudflare-ddns</code> container has been removed: with the tunnel, no record depends on the public IP.</p>
         </section>
       </div>
     </main>

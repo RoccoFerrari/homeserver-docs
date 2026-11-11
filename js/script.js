@@ -5,10 +5,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const navLinks = document.querySelectorAll('.nav-link');
   const sections = document.querySelectorAll('.section');
 
-  // Gestione menu mobile
+  // Mobile menu
   function toggleSidebar() {
-    sidebar.classList.toggle('open');
-    overlay.classList.toggle('active');
+    const open = sidebar.classList.toggle('open');
+    overlay.classList.toggle('active', open);
+    menuToggle.setAttribute('aria-expanded', open);
   }
 
   menuToggle.addEventListener('click', toggleSidebar);
@@ -22,7 +23,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Aggiornamento link attivo durante lo scroll (IntersectionObserver)
+  // Highlight the nav link of the section in view
   const observerOptions = {
     root: null,
     rootMargin: '-20% 0px -70% 0px',
