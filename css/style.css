@@ -542,3 +542,13 @@ li {
   html { scroll-behavior: auto; }
   *, *::before { transition: none !important; }
 }
+
+.author {
+  display: inline-block;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  padding: 8px 14px;
+  border-left: 2px solid var(--accent);
+  background: rgba(var(--accent-rgb), 0.06);
+  border-radius: 0 8px 8px 0;
+}
