@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Home-Server Docs</title>
   <meta name="robots" content="noindex" />
-  <meta name="description" content="Architecture and operations handbook for a Docker home server behind a Cloudflare Tunnel, administered over Tailscale." />
+  <meta name="description" content="Architecture and operations handbook for a Docker home server behind a Cloudflare Tunnel, administered over Tailscale and deployed GitOps-style from GitHub." />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -29,6 +29,7 @@
         <a href="#backup" class="nav-link"><span>07</span>Backup &amp; Recovery</a>
         <a href="#monitoring" class="nav-link"><span>08</span>Monitoring &amp; Alerts</a>
         <a href="#components" class="nav-link"><span>09</span>Core Components</a>
+        <a href="#scripts" class="nav-link"><span>10</span>Operational Scripts</a>
       </nav>
       <p class="sidebar-foot">Sensitive values are replaced with <code>&lt;placeholders&gt;</code>.</p>
     </aside>
@@ -38,7 +39,7 @@
     <main class="main-content">
       <header class="topbar">
         <button class="menu-toggle" id="menuToggle" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">☰</button>
-        <span class="badge">Docs v2.0 · October 2026</span>
+        <span class="badge">Docs v3.0 · December 2026</span>
       </header>
 
       <div class="content-wrapper">
@@ -48,13 +49,14 @@
           <p class="lead">
             A Docker-based home server with <strong>no inbound ports open to the Internet</strong>. Public traffic arrives only through
             an outbound <strong>Cloudflare Tunnel</strong>, <strong>Traefik</strong> routes it to containers, and administration
-            runs over a private <strong>Tailscale</strong> mesh.
+            runs over a private <strong>Tailscale</strong> mesh. The server pulls its desired state from Git every five minutes and runs
+            only versioned images from a private registry.
           </p>
           <p class="author">Designed, built and operated end to end by <strong>Rocco Ferrari</strong>: architecture, networking, security, automation and monitoring.</p>
           <div class="stats">
             <div><strong>0</strong><span>inbound ports exposed</span></div>
             <div><strong>1</strong><span>public entry point</span></div>
-            <div><strong>15 s</strong><span>metrics resolution</span></div>
+            <div><strong>5 min</strong><span>GitOps sync interval</span></div>
             <div><strong>7 days</strong><span>offsite backup retention</span></div>
           </div>
           <div class="grid-cards">
@@ -64,15 +66,15 @@
             </div>
             <div class="card">
               <h3>Zero-trust admin plane</h3>
-              <p>SSH and Portainer are reachable only over the WireGuard-based Tailscale mesh. Admin panels sit behind Cloudflare Access.</p>
+              <p>SSH is reachable only over the WireGuard-based Tailscale mesh. Admin panels sit behind Cloudflare Access.</p>
             </div>
             <div class="card">
-              <h3>Zero-touch DNS</h3>
-              <p>Proxied wildcard records plus wildcard Let's Encrypt certificates mean a new service needs only Docker labels.</p>
+              <h3>One network per service</h3>
+              <p>Each exposed service shares an internal <code>edge-&lt;service&gt;</code> network with Traefik and nothing else. Databases stay out of Traefik's reach.</p>
             </div>
             <div class="card">
-              <h3>Everything as code</h3>
-              <p>Docker Compose for services, Terraform for Cloudflare, and one <code>start.sh</code> script to bring it all up.</p>
+              <h3>GitOps deployment</h3>
+              <p>Compose files pin images by version and digest. A systemd timer pulls <code>main</code> and runs <code>start.sh</code>. Dependabot proposes updates as PRs.</p>
             </div>
           </div>
         </section>
@@ -80,6 +82,11 @@
         <section id="access" class="section">
           <h2><span class="num">01</span>Access &amp; Security</h2>
 
+          <p>
+            The server is a headless Linux laptop running Docker containers. The whole configuration lives in the
+            <code>homeserver-config</code> repository. Self-developed services do not appear there as source code but as versioned images
+            in a private registry: the repository declares which version must run, and the server aligns itself.
+          </p>
           <h3>Access and connectivity</h3>
           <p>
             The node is reachable for administration only through Tailscale, which gives it a static private address
@@ -95,7 +102,6 @@
               </thead>
               <tbody>
                 <tr><td>SSH</td><td>Tailscale only (<code>tailscale0</code>)</td><td><code>&lt;ssh-port&gt;</code></td><td>Key pairs only, passwords disabled</td></tr>
-                <tr><td>Portainer</td><td>Tailscale only</td><td><code>&lt;portainer-port&gt;</code></td><td>HTTPS + Portainer login</td></tr>
                 <tr><td>Traefik dashboard</td><td>Cloudflare Tunnel</td><td>—</td><td>Cloudflare Access (OTP) + Basic Auth</td></tr>
                 <tr><td>Grafana</td><td>Cloudflare Tunnel</td><td>—</td><td>Cloudflare Access (OTP) + Grafana login</td></tr>
                 <tr><td>Public services</td><td>Cloudflare Tunnel</td><td>—</td><td>Per application</td></tr>
@@ -113,13 +119,13 @@
           <h3>Hardening and perimeter defence</h3>
           <ol class="steps">
             <li><strong>No exposed surface.</strong> Public traffic reaches the server only through the Cloudflare Tunnel. The router has no port-forwarding rules and the home IP is in no DNS record, so it can be neither discovered from the domains nor contacted directly.</li>
-            <li><strong>UFW, default deny.</strong> The only exception is SSH, and only on the VPN interface.</li>
+            <li><strong>UFW, default deny.</strong> The only exception is SSH, and only on the VPN interface. No container publishes host ports, Traefik included.</li>
             <li><strong>Fail2Ban.</strong> Watches system logs and bans source IPs after repeated failed attempts.</li>
           </ol>
           <pre data-lang="shell"><code>sudo ufw default deny incoming
 sudo ufw allow in on tailscale0 to any port &lt;ssh-port&gt; proto tcp</code></pre>
           <div class="callout warning">
-            <strong>Never publish container ports.</strong> Ports 80 and 443 are no longer opened or published. Docker writes published ports straight into iptables, which bypasses UFW and would expose the home IP again.
+            <strong>Never publish container ports.</strong> Docker writes published ports straight into iptables, which bypasses UFW: a single <code>ports:</code> line in a Compose file would expose the home IP to the Internet again.
           </div>
         </section>
 
@@ -154,12 +160,12 @@ sudo ufw allow in on tailscale0 to any port &lt;ssh-port&gt; proto tcp</code></p
             <li><strong>Resolve.</strong> A client asks for <code>app.example.com</code>. Cloudflare answers with its own anycast addresses.</li>
             <li><strong>Edge.</strong> TLS ends at the nearest Cloudflare node with the zone's edge certificate. Managed WAF, DDoS mitigation, the HTTPS redirect and, for admin panels, Cloudflare Access apply here.</li>
             <li><strong>Tunnel.</strong> Cloudflare forwards the request through the tunnel. <code>cloudflared</code> opened it outbound (QUIC on 7844, falling back to HTTP/2 on 443), so the router needs no forwarding rules.</li>
-            <li><strong>Route.</strong> <code>cloudflared</code> hands the request to <code>https://traefik:443</code> on <code>traefik-public</code> and verifies Traefik's wildcard certificate. Traefik matches the <code>Host</code> header against Docker labels. The real visitor IP arrives in <code>CF-Connecting-IP</code>.</li>
+            <li><strong>Route.</strong> <code>cloudflared</code> hands the request to <code>https://traefik:443</code> on <code>edge-tunnel</code>, a network the two share only with each other, and verifies Traefik's wildcard certificate. Traefik matches the <code>Host</code> header against Docker labels and reaches the service on its own <code>edge-&lt;service&gt;</code> network. The real visitor IP arrives in <code>CF-Connecting-IP</code>.</li>
           </ol>
 
           <figure class="diagram-container">
-            <img src="assets/architecture-diagram.svg" alt="Architecture diagram: visitor to Cloudflare edge, through an outbound tunnel to cloudflared, then Traefik, then services and isolated databases. The admin laptop reaches SSH and Portainer over Tailscale. Monitoring alerts go to Telegram and backups go to encrypted cloud storage." class="architecture-diagram" loading="lazy" />
-            <figcaption class="diagram-caption">Figure 1: Public ingress over Cloudflare Tunnel, administration over Tailscale, and Docker network isolation.</figcaption>
+            <img src="assets/architecture-diagram.svg" alt="Architecture diagram: visitor to Cloudflare edge, through an outbound tunnel to cloudflared, then Traefik, then services and isolated databases. Traefik reads the Docker API through a read-only socket-proxy. The admin laptop reaches SSH over Tailscale. A sync timer pulls commits and images from GitHub. Monitoring alerts go to Telegram and backups go to Google Drive." class="architecture-diagram" loading="lazy" />
+            <figcaption class="diagram-caption">Figure 1: Public ingress over Cloudflare Tunnel, administration over Tailscale, per-service Docker networks and GitOps sync.</figcaption>
           </figure>
         </section>
 
@@ -173,25 +179,40 @@ sudo ufw allow in on tailscale0 to any port &lt;ssh-port&gt; proto tcp</code></p
               <p><code>cloudflared</code> keeps the tunnel up. Traefik routes, terminates TLS and renews certificates through ACME DNS-01. Cloudflare itself is defined in Terraform under <code>cloudflare/</code>.</p>
             </div>
             <div class="card">
+              <h3>socket-proxy</h3>
+              <p>The only container that mounts the Docker socket. It lets Traefik read containers and events, so a compromised Traefik cannot create privileged containers and take over the host.</p>
+            </div>
+            <div class="card">
               <h3>Business services</h3>
-              <p>Isolated containers reachable only through the reverse proxy, with no direct path to the outside.</p>
+              <p>One Compose project each, reachable only through Traefik. Their databases and caches are unreachable even from Traefik.</p>
+            </div>
+            <div class="card">
+              <h3>Self-developed images</h3>
+              <p>Never built on the server. Each has its own repository that publishes a versioned private image to GitHub Container Registry, referenced by version and digest like any third-party image.</p>
             </div>
           </div>
 
           <h3>Virtual network topology</h3>
+          <p>Docker lets containers on a shared network talk freely, so network design decides who can talk to whom. The goal: every service sees Traefik and no other service.</p>
           <div class="table-container">
             <table>
-              <thead><tr><th>Network</th><th>Members</th><th>Purpose</th></tr></thead>
+              <thead><tr><th>Network</th><th>Members</th><th>Internal</th><th>Purpose</th></tr></thead>
               <tbody>
-                <tr><td><code>traefik-public</code></td><td>cloudflared, Traefik, exposed services, Grafana</td><td>Shared bridge for anything that must be routed</td></tr>
-                <tr><td>per-stack internal</td><td>Backend services, databases</td><td>Data stores are never attached to <code>traefik-public</code></td></tr>
-                <tr><td><code>monitoring_internal</code></td><td>Prometheus, Node Exporter, Alertmanager</td><td>Keeps metrics inside the Docker daemon</td></tr>
-                <tr><td><code>tunnel_metrics</code></td><td>cloudflared, Prometheus</td><td>Created by cloudflared, declared <code>external</code> by monitoring</td></tr>
+                <tr><td><code>edge-&lt;service&gt;</code></td><td>Traefik + the exposed part of one service</td><td>yes</td><td>Traffic from Traefik to that service only, no Internet access</td></tr>
+                <tr><td><code>edge-tunnel</code></td><td>cloudflared, Traefik</td><td>no</td><td>Tunnel to proxy; both need the Internet (tunnel, Cloudflare API for DNS-01)</td></tr>
+                <tr><td><code>edge-grafana</code></td><td>Traefik, Grafana</td><td>yes</td><td>Grafana follows the general rule</td></tr>
+                <tr><td>project network</td><td>Service, databases, caches</td><td>no</td><td>Outbound Internet for the service; data stores stay out of Traefik's reach</td></tr>
+                <tr><td><code>socket-proxy</code></td><td>Traefik, socket-proxy</td><td>yes</td><td>Read-only Docker API access</td></tr>
+                <tr><td><code>monitoring_internal</code></td><td>Prometheus, Node Exporter, Alertmanager, Grafana</td><td>—</td><td>Keeps metrics inside the monitoring project</td></tr>
+                <tr><td><code>tunnel_metrics</code></td><td>cloudflared, Prometheus</td><td>yes</td><td>Created by cloudflared, declared <code>external</code> by monitoring</td></tr>
               </tbody>
             </table>
           </div>
-          <pre data-lang="shell"><code># One-time: create the shared proxy network
-docker network create traefik-public</code></pre>
+          <p>
+            Edge networks are never created by hand. Before starting services, <code>start.sh</code> reads every Compose file, creates the missing
+            <code>edge-*</code> networks and generates the git-ignored <code>services/traefik/docker-compose.networks.yml</code>, which attaches
+            Traefik to all of them. Adding a service never requires editing Traefik's Compose file.
+          </p>
           <p class="note"><code>tunnel_metrics</code> is external to the monitoring stack, so <code>cloudflared</code> must start first. <code>start.sh</code> guarantees this through its alphabetical start order.</p>
 
           <h3>Certificates and key material</h3>
@@ -201,6 +222,7 @@ docker network create traefik-public</code></pre>
             Unlike the old TLS-ALPN-01 challenge, port 443 does not need to be reachable, and wildcards are possible. One certificate per
             zone covers the apex and <code>*.zone</code>, which also keeps service names out of public Certificate Transparency logs.
           </p>
+          <p>Every private key and certificate ends up in <code>acme.json</code>. Traefik refuses to use it unless only the owner can read it: whoever reads that file can impersonate the domains.</p>
           <pre data-lang="shell"><code>chmod 600 acme.json   # done automatically by start.sh on creation
 ls -l acme.json       # must show -rw-------</code></pre>
         </section>
@@ -212,13 +234,28 @@ ls -l acme.json       # must show -rw-------</code></pre>
           <p>Use <code>sudo shutdown now</code> for a full stop. Containers get proper termination signals, and restart policies bring them back on boot. To pause a single service, stop it from its own directory:</p>
           <pre data-lang="shell"><code>cd ~/homeserver-config/services/&lt;service&gt;
 docker compose stop</code></pre>
+          <div class="callout warning">
+            <strong>Never delete volumes.</strong> Avoid <code>docker compose down -v</code>, <code>docker volume prune</code> and <code>docker system prune</code>: they wipe the volumes where services keep their data.
+          </div>
 
-          <h3>Infrastructure as code</h3>
-          <p>The whole infrastructure lives in the <code>homeserver-config</code> Git repository. <code>start.sh</code> walks <code>services/</code>, loads each <code>.env</code> and creates or updates the containers.</p>
-          <pre data-lang="shell"><code>./start.sh                      # everything
-./start.sh -c traefik &lt;service&gt; # only selected containers
-./start.sh -c monitoring        # only the observability stack
-./start.sh -s backups           # only the backup scripts</code></pre>
+          <h3>GitOps: from the repository to the server</h3>
+          <p>
+            Everything the server runs is described in the <code>homeserver-config</code> Git repository. Changes are written on a workstation,
+            pushed to GitHub and only from there reach the server, which never accepts inbound connections to be updated: it asks for changes itself.
+          </p>
+          <ol class="steps">
+            <li><strong>Poll.</strong> The systemd timer <code>homeserver-sync.timer</code> runs <code>ops/homeserver-sync.sh</code> two minutes after boot, then every five minutes with a small random delay.</li>
+            <li><strong>Compare.</strong> The script fetches <code>origin/main</code> and compares it with the commit recorded in <code>.last-applied</code>. If they match, it does nothing.</li>
+            <li><strong>Apply.</strong> Otherwise it fast-forwards (<code>--ff-only</code>) and runs <code>start.sh</code>. The commit is recorded only if <code>start.sh</code> succeeds; on failure the next run retries.</li>
+          </ol>
+          <p>
+            The server reads the repository with a <strong>read-only deploy key</strong> and pulls images with a token that can only read packages.
+            Both are regenerated in minutes and are deliberately left out of backups. Image updates, including private self-developed ones,
+            arrive as <strong>Dependabot</strong> pull requests: merging deploys on the next timer run, and rolling back is a <code>git revert</code>.
+          </p>
+          <div class="callout info">
+            <strong>Pause the timer for manual work.</strong> Otherwise it re-applies the repository state while you work: <code>sudo systemctl stop homeserver-sync.timer</code>. Results are in <code>journalctl -u homeserver-sync.service</code>.
+          </div>
 
           <h3>Moving the server</h3>
           <p>
@@ -253,36 +290,81 @@ STOP_CHARGE_THRESH_BAT0=80</code></pre>
           <h3>Rules</h3>
           <ul class="checklist">
             <li>No <code>ports:</code> mappings, ever. Traefik follows this rule too: the tunnel is the only public entry point.</li>
-            <li>Attach the container to the external <code>traefik-public</code> network.</li>
-            <li>Declare all routing with Traefik <strong>Docker labels</strong>.</li>
+            <li>Attach the exposed container to its own <code>edge-&lt;service&gt;</code> network, declared <code>external</code> with the key equal to the name.</li>
+            <li>Always set <code>traefik.docker.network=edge-&lt;service&gt;</code>, or Traefik may try a network it does not share.</li>
+            <li>Databases, caches and anything not receiving outside traffic stay only on the project network. Edge networks are internal: a service that calls external APIs must also join the project network.</li>
+            <li>An SSR frontend (e.g. Next.js) that calls its API server-side joins the project network too; the browser always goes through the public domain.</li>
             <li>Use a first-level subdomain (<code>app.example.com</code> or <code>app-api.example.com</code>).</li>
             <li>Read the visitor IP from <code>CF-Connecting-IP</code>. The last <code>X-Forwarded-For</code> hop is <code>cloudflared</code>.</li>
-            <li>Keep the service's <code>.env</code> out of version control.</li>
+            <li>Pin every image to an exact version, never <code>latest</code>. Secrets never go into images: they arrive at start-up from the git-ignored <code>.env</code>.</li>
+            <li>Choose the folder name, the Compose project <code>name:</code> and volume names once. Docker identifies volumes only by name, so renaming creates a new empty volume. Volumes with data get an explicit <code>name</code>.</li>
+            <li>A service with a database needs its own backup: a <code>pg_dump</code>-style dump with rotation and a periodic restore test. Volume copies are taken hot and may be inconsistent.</li>
           </ul>
 
-          <h3>Zero-touch deployment</h3>
-          <ol class="steps">
-            <li>Create <code>services/&lt;service&gt;/</code> with a git-ignored <code>.env</code>.</li>
-            <li>Write <code>docker-compose.yml</code> joined to <code>traefik-public</code> with a <code>Host()</code> label.</li>
-            <li>Run <code>./start.sh -c &lt;service&gt;</code>. Traefik picks up the route and serves it with the zone's wildcard certificate from <code>acme.json</code>. No DNS or Terraform change is needed.</li>
-            <li><em>Admin panels only:</em> add the hostname to Terraform's <code>protected_hosts</code> so Cloudflare Access protects it.</li>
-          </ol>
+          <h3>From code to image, from image to server</h3>
+          <p>
+            A self-developed service's code lives in its own repository, not in <code>homeserver-config</code>. That repository holds a multi-stage
+            <code>Dockerfile</code>, a <code>.dockerignore</code> that keeps <code>.env</code>, keys and <code>.git</code> out of the image, and a GitHub
+            Actions workflow, <code>release.yml</code>, triggered by every <code>vX.Y.Z</code> tag. It builds for the server's architecture and publishes
+            a <strong>private</strong> package to GitHub Container Registry.
+          </p>
+          <ul class="checklist">
+            <li>Build-time browser variables (e.g. <code>NEXT_PUBLIC_*</code>) come from repository <em>variables</em>, not secrets: they end up in the browser anyway. Changing them means a new release.</li>
+            <li>Each package grants read access to <code>homeserver-config</code> so Dependabot can see new versions.</li>
+            <li>Never make a package public: on GHCR that cannot be undone. Images are not signed with keyless Sigstore either, which would write repository names and digests to a permanent public log. The digest reference already guarantees the exact image runs.</li>
+          </ul>
+          <p>
+            In <code>homeserver-config</code> the service is a <code>services/&lt;service&gt;/</code> folder with only two tracked files:
+            <code>docker-compose.yml</code>, referencing <code>ghcr.io/&lt;owner&gt;/&lt;service&gt;:X.Y.Z@sha256:…</code>, and <code>.env.example</code>,
+            listing required variables without real values. No DNS or tunnel change is needed: the zone wildcard and tunnel rule already route any
+            subdomain, and Traefik serves it with the wildcard certificate in <code>acme.json</code>. Only admin panels go into Terraform's
+            <code>protected_hosts</code>.
+          </p>
 
-          <pre data-lang="docker-compose.yml"><code>services:
-  my-new-api:
-    image: my-api-image
-    networks:
-      - web_public            # proxy network
+          <pre data-lang="services/my-api/docker-compose.yml"><code>name: my-api
+
+services:
+  api:
+    image: ghcr.io/&lt;owner&gt;/my-api:1.0.0@sha256:...
+    restart: unless-stopped
+    env_file: .env
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.my-api.rule=Host(`api2.example.com`)"
+      - "traefik.docker.network=edge-my-api"
+      - "traefik.http.routers.my-api.rule=Host(`my-api.example.com`)"
       - "traefik.http.routers.my-api.entrypoints=websecure"
       - "traefik.http.routers.my-api.tls.certresolver=myresolver"
+    networks:
+      - edge-my-api      # Traefik only
+      - internal         # database and outbound Internet
+
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - internal
+
+volumes:
+  db_data:
+    name: my-api_db_data
 
 networks:
-  web_public:
-    external: true
-    name: traefik-public      # pre-existing network</code></pre>
+  edge-my-api:
+    external: true       # created by start.sh
+  internal: {}</code></pre>
+
+          <h3>Adding a service, step by step</h3>
+          <ol class="steps">
+            <li><strong>Service repository.</strong> With <code>Dockerfile</code>, <code>.dockerignore</code>, <code>release.yml</code> and build variables ready, push the first tag (e.g. <code>v1.0.0</code>). When the workflow finishes, check each package is private, grant read access to <code>homeserver-config</code>, and copy the digest from the run summary. The server's pull token already covers every package in the account.</li>
+            <li><strong>homeserver-config.</strong> Create <code>services/&lt;service&gt;/</code> with <code>docker-compose.yml</code> and <code>.env.example</code>, validate with <code>docker compose --env-file .env.example config</code>, and commit. For an admin panel, add its hostname to <code>protected_hosts</code> in <code>cloudflare/variables.tf</code> and run <code>./tf.sh plan</code> then <code>./tf.sh apply</code> <em>before</em> it goes live. Push.</li>
+            <li><strong>First sync.</strong> Within five minutes the timer runs <code>start.sh</code>, which copies <code>.env.example</code> to <code>.env</code>, creates the edge network, attaches Traefik and tries to start the service. With example values it usually fails and the timer keeps retrying. That is expected.</li>
+            <li><strong>Secrets.</strong> Fill <code>.env</code> on the server and run <code>./start.sh up &lt;service&gt;</code>. The next timer run records the commit. If the service has a database, install its backup script in root's cron.</li>
+            <li><strong>Verify.</strong> <code>./start.sh status &lt;service&gt;</code> shows the containers up, the domain answers from outside, and the edge network holds only the exposed part and Traefik.</li>
+          </ol>
+          <pre data-lang="shell"><code>docker network inspect edge-&lt;service&gt; --format '{{range .Containers}}{{.Name}} {{end}}'</code></pre>
         </section>
 
         <section id="design" class="section">
@@ -294,16 +376,28 @@ networks:
             </div>
             <div class="card">
               <h3>Explicit segmentation</h3>
-              <p>Containers can only talk when they are declared on the same network.</p>
+              <p>Each exposed service shares a network with Traefik and nothing else, so a compromised service cannot reach other services, cloudflared or Grafana. Databases sit on project networks Traefik cannot see.</p>
             </div>
             <div class="card">
               <h3>End-to-end encryption</h3>
-              <p>Edge certificate to Cloudflare, encrypted tunnel, then verified HTTPS from cloudflared to Traefik (SSL <em>Full (strict)</em>). Apps listen in plain HTTP on internal ports such as 8080.</p>
+              <p>Edge certificate to Cloudflare, encrypted tunnel, then verified HTTPS from cloudflared to Traefik (SSL <em>Full (strict)</em>). Apps speak plain HTTP on unprivileged ports, but only inside their own network.</p>
             </div>
             <div class="card">
-              <h3>Declarative and lean</h3>
-              <p>YAML and Terraform rule out configuration drift, and the environment rebuilds in minutes. Multi-stage images are often under 20 MB.</p>
+              <h3>Declarative and reproducible</h3>
+              <p>Compose describes every component, Terraform describes Cloudflare, and the sync timer keeps the server equal to <code>main</code>. Digest references mean two machines on the same commit run identical artefacts. Rebuilding needs the repository, the <code>.env</code> files and the backup.</p>
             </div>
+            <div class="card">
+              <h3>Least-privileged proxy</h3>
+              <p>Traefik, the most exposed component, never touches the Docker socket directly: socket-proxy allows only reading containers and events.</p>
+            </div>
+            <div class="card">
+              <h3>Built off-host, lean images</h3>
+              <p>GitHub Actions builds images, so the server needs no compilers or sources and builds cannot vary with what is installed on the host. Multi-stage Dockerfiles keep images small.</p>
+            </div>
+          </div>
+
+          <div class="callout warning">
+            <strong>Known limit.</strong> Reading containers through socket-proxy includes their environment variables, so a compromised Traefik could read secrets passed that way. Where images allow it, pass secrets as files instead.
           </div>
         </section>
 
@@ -312,17 +406,24 @@ networks:
           <div class="table-container">
             <table>
               <tbody>
-                <tr><th scope="row">Engine</th><td>Rclone to encrypted offsite cloud storage</td></tr>
-                <tr><th scope="row">Schedule</th><td>Daily at <code>03:00</code> via cron</td></tr>
-                <tr><th scope="row">Scope</th><td>Database volumes, every <code>.env</code>, Terraform secrets in <code>cloudflare/</code> (<code>.env</code>, <code>terraform.tfvars</code>, <code>backend.hcl</code>), <code>acme.json</code>, SSH public keys, UFW rules, Fail2Ban config</td></tr>
-                <tr><th scope="row">Not included</th><td>Terraform state, which already lives in a private R2 bucket</td></tr>
+                <tr><th scope="row">Engine</th><td>Rclone to Google Drive</td></tr>
+                <tr><th scope="row">Schedule</th><td>Daily at <code>03:00</code> via root's cron</td></tr>
+                <tr><th scope="row">Scope</th><td>Only what cannot be recreated: Docker volumes, every <code>.env</code>, Terraform secrets in <code>cloudflare/</code> (<code>.env</code>, <code>terraform.tfvars</code>, <code>backend.hcl</code>), <code>acme.json</code>, SSH public keys and daemon config, UFW rules, Fail2Ban config, user and root crontabs</td></tr>
+                <tr><th scope="row">Not included</th><td>Code and images (they live on GitHub), Terraform state (private R2 bucket), the deploy key and registry token (regenerated in minutes; keeping copies would multiply the places they could leak from)</td></tr>
                 <tr><th scope="row">Retention</th><td>Remote archives older than 7 days are purged automatically</td></tr>
+                <tr><th scope="row">Databases</th><td>Volumes are copied hot, so database-backed services also get a dedicated dump every 6 hours (see <a href="#scripts">Operational Scripts</a>)</td></tr>
               </tbody>
             </table>
           </div>
-          <pre data-lang="shell"><code>./scripts/backups/init.sh backup    # on-demand restore point
-./scripts/backups/init.sh restore   # interactive: pick an archive</code></pre>
-          <p>Restore downloads the chosen archive into an isolated temporary directory, then puts back only the relevant application data. It never overwrites sensitive system files.</p>
+          <pre data-lang="shell"><code>./scripts/backups/init.sh           # install the nightly cron (once)
+./scripts/backups/init.sh backup    # on-demand restore point
+./scripts/backups/init.sh restore   # pick an archive, extract only</code></pre>
+          <p>
+            <code>init.sh restore</code> downloads the chosen archive and extracts it into <code>/tmp/server_restore</code> without moving anything,
+            which is enough to recover a single file. A full restore that puts back volumes, <code>.env</code> files, Terraform secrets, certificates
+            and crontabs is <code>sudo ./scripts/backups/restore.sh -s -r</code>. SSH, UFW and Fail2Ban are restored by hand from the printed summary.
+          </p>
+          <p><strong>New machine:</strong> install prerequisites, clone the repository with the deploy key, restore data and <code>.env</code> files, log in to the registry, then run <code>start.sh</code>, which pulls the images at the versions in the repository.</p>
         </section>
 
         <section id="monitoring" class="section">
@@ -334,7 +435,7 @@ networks:
               <tbody>
                 <tr><td>Node Exporter</td><td>Host metrics from the kernel</td><td><code>monitoring_internal</code></td></tr>
                 <tr><td>Prometheus</td><td>Time-series DB, 15 s scrape interval, rule evaluation</td><td><code>monitoring_internal</code>, <code>tunnel_metrics</code></td></tr>
-                <tr><td>Grafana</td><td>Dashboards for CPU, RAM, temperatures and volumes</td><td><code>traefik-public</code> (behind Cloudflare Access)</td></tr>
+                <tr><td>Grafana</td><td>Dashboards for CPU, RAM, temperatures and disks</td><td><code>edge-grafana</code> (behind Cloudflare Access), <code>monitoring_internal</code></td></tr>
                 <tr><td>Alertmanager</td><td>Deduplicates alerts and routes them to Telegram</td><td><code>monitoring_internal</code></td></tr>
               </tbody>
             </table>
@@ -356,7 +457,7 @@ networks:
           </div>
           <details>
             <summary>Show the full rules file</summary>
-            <pre data-lang="alert.rules.yml"><code>groups:
+            <pre data-lang="alert_rules.yml"><code>groups:
   - name: HardwareAlerts
     rules:
       - alert: HighCpuLoad
@@ -387,76 +488,64 @@ networks:
         labels: { severity: critical }</code></pre>
           </details>
           <div class="callout warning">
-            <strong>Secrets stay local.</strong> The Telegram bot token and chat ID live in protected, git-ignored files, together with every <code>.env</code>.
+            <strong>Secrets stay local.</strong> The Telegram bot token and chat ID live in the git-ignored Alertmanager config and monitoring <code>.env</code>. The rules contain no secrets and are versioned in <code>services/monitoring/config/alert_rules.yml</code>.
           </div>
+          <pre data-lang="shell"><code>./start.sh up monitoring        # after changing the Compose file
+./start.sh restart monitoring   # reload alert rules and config</code></pre>
         </section>
 
         <section id="components" class="section">
           <h2><span class="num">09</span>Core Components</h2>
 
           <h3>Tailscale: private zero-trust network</h3>
-          <p>A WireGuard-based mesh overlay that gives the server a static tailnet IP and serves as the only channel for administration. SSH (allowed by UFW only on <code>tailscale0</code>) and Portainer are unreachable from the Internet.</p>
+          <p>A WireGuard-based mesh overlay that gives the server a static tailnet IP and serves as the only channel for administration. SSH is allowed by UFW only on <code>tailscale0</code>, so server management stays fully separate from public web traffic and the Internet-facing surface is just the Cloudflare Tunnel.</p>
 
           <h3>Traefik: edge routing and reverse proxy</h3>
           <p>
-            Traefik receives traffic from <code>cloudflared</code> and routes it by <code>Host</code> header and Docker labels. It terminates TLS and gets per-zone wildcard
-            certificates through DNS-01, which <code>cloudflared</code> then verifies. It <strong>publishes no host ports</strong>, mounts the Docker socket read-only and runs with
-            <code>no-new-privileges</code>. During the tunnel migration, a temporary, untracked <code>docker-compose.override.yml</code> republished 80/443 (see <code>cloudflare/README.md</code>).
+            Traefik receives traffic from <code>cloudflared</code> on <code>edge-tunnel</code> and routes it by <code>Host</code> header and Docker labels,
+            reaching each service on the network named by its <code>traefik.docker.network</code> label. The generated
+            <code>docker-compose.networks.yml</code>, layered on the main Compose file, attaches it to every <code>edge-&lt;service&gt;</code> network.
+            It terminates TLS and gets per-zone wildcard certificates through DNS-01, which <code>cloudflared</code> verifies on every connection.
+            It <strong>publishes no host ports</strong>, runs with <code>no-new-privileges</code>, and exposes only containers labelled
+            <code>traefik.enable=true</code>. The dashboard sits behind Cloudflare Access plus Basic Auth.
+          </p>
+          <h4>Docker socket proxy</h4>
+          <p>
+            Mounting the socket read-only is not enough: <code>:ro</code> stops file changes, not API commands, and whoever controls Traefik could create
+            privileged containers and become root on the host. So the socket is mounted only in <code>socket-proxy</code>
+            (<code>linuxserver/socket-proxy</code>), which runs with a read-only filesystem on the internal <code>socket-proxy</code> network shared only
+            with Traefik. It allows reading containers and events, version and ping, and answers <strong>403</strong> to every write and every other API.
           </p>
           <details>
-            <summary>Show the Traefik compose file</summary>
+            <summary>Show the socket-related part of the Traefik compose file</summary>
             <pre data-lang="services/traefik/docker-compose.yml"><code>services:
   traefik:
     image: traefik:v3.7
-    container_name: traefik
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
-    # No published ports: traffic arrives only from cloudflared on traefik-public.
-    # (Docker-published ports would bypass UFW and re-expose the home IP.)
+    depends_on: [socket-proxy]
+    networks: [socket-proxy]   # edge-* networks come from the generated file
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.endpoint=tcp://socket-proxy:2375"
+      - "--providers.docker.exposedbydefault=false"
+
+  socket-proxy:
+    image: linuxserver/socket-proxy:3.4.9-r0-ls109
+    read_only: true
+    tmpfs: [/run]
     environment:
-      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN}   # Zone:DNS:Edit only, for DNS-01
-    networks:
-      - traefik-public
+      CONTAINERS: 1   # read containers
+      EVENTS: 1
+      PING: 1
+      VERSION: 1
+      POST: 0         # no writes: 403
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./acme.json:/acme.json
-    command:
-      - "--api.dashboard=true"
-      - "--log.level=INFO"
-      - "--providers.docker=true"
-      - "--providers.docker.exposedbydefault=false"
-      - "--providers.docker.network=traefik-public"
-      - "--entrypoints.web.address=:80"
-      - "--entrypoints.websecure.address=:443"
-      - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
-      - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
-      - "--certificatesresolvers.myresolver.acme.dnschallenge=true"
-      - "--certificatesresolvers.myresolver.acme.dnschallenge.provider=cloudflare"
-      - "--certificatesresolvers.myresolver.acme.dnschallenge.resolvers=1.1.1.1:53,1.0.0.1:53"
-      - "--certificatesresolvers.myresolver.acme.email=${ACME_EMAIL}"
-      - "--certificatesresolvers.myresolver.acme.storage=/acme.json"
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.dashboard.rule=Host(`traefik.${DOMAIN}`)"
-      - "traefik.http.routers.dashboard.service=api@internal"
-      - "traefik.http.routers.dashboard.entrypoints=websecure"
-      - "traefik.http.routers.dashboard.tls.certresolver=myresolver"
-      # Wildcard certs (apex + one level) for both zones; also the name cloudflared verifies
-      - "traefik.http.routers.dashboard.tls.domains[0].main=${DOMAIN}"
-      - "traefik.http.routers.dashboard.tls.domains[0].sans=*.${DOMAIN}"
-      - "traefik.http.routers.dashboard.tls.domains[1].main=${SECOND_DOMAIN}"
-      - "traefik.http.routers.dashboard.tls.domains[1].sans=*.${SECOND_DOMAIN}"
-      - "traefik.http.middlewares.auth.basicauth.users=${TRAEFIK_DASHBOARD_CREDENTIALS}"
-      - "traefik.http.routers.dashboard.middlewares=auth"
+    networks: [socket-proxy]
 
 networks:
-  traefik-public:
-    external: true</code></pre>
+  socket-proxy:
+    internal: true</code></pre>
           </details>
-
-          <h3>Portainer: visual management</h3>
-          <p>Complements the IaC workflow with live container status, logs, resource usage and network inspection. It is reachable only over HTTPS on the tailnet IP (<code>&lt;portainer-port&gt;</code>).</p>
 
           <h3>Cloudflare: DNS, tunnel and edge security</h3>
           <p>
@@ -468,15 +557,15 @@ networks:
           <div class="grid-cards">
             <div class="card">
               <h3>Tunnel</h3>
-              <p>Remotely managed: ingress rules live in Terraform and the container gets only <code>TUNNEL_TOKEN</code>. The apex and wildcard of each zone go to <code>https://traefik:443</code> with <code>originServerName</code> set to the zone. Anything else gets a 404.</p>
+              <p>Remotely managed: ingress rules live in Terraform and the container gets only <code>TUNNEL_TOKEN</code>. The apex and wildcard of each zone go to <code>https://traefik:443</code> with <code>originServerName</code> set to the zone. Anything else gets a 404. Read-only, no ports, reaches Traefik on <code>edge-tunnel</code>.</p>
             </div>
             <div class="card">
               <h3>Access</h3>
-              <p>Free Zero Trust plan. Only admin email addresses get in, verified by a one-time PIN, with 24 h sessions. Traefik's Basic Auth stays on as a second layer.</p>
+              <p>Free Zero Trust plan. Only admin email addresses get in, verified by a one-time PIN, with 24 h sessions. Traefik's Basic Auth stays on as a second layer. SSH is not published at all.</p>
             </div>
             <div class="card">
               <h3>Terraform</h3>
-              <p>Tunnel, DNS, zone settings, rate limiting and Access live in <code>cloudflare/</code>. State is in a private R2 bucket. <code>./tf.sh plan|apply</code> runs a pinned Terraform container. Rollback: <code>origin_mode = "direct"</code>.</p>
+              <p>Tunnel, DNS, zone settings, rate limiting and Access live in <code>cloudflare/</code>. State is in a private R2 bucket. <code>./tf.sh plan|apply</code> runs a pinned Terraform container. Emergency rollback to DNS Only: <code>origin_mode = "direct"</code>.</p>
             </div>
           </div>
 
@@ -492,9 +581,96 @@ networks:
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN}
     networks:
-      - traefik-public
+      - edge-tunnel
       - tunnel_metrics</code></pre>
           <p class="note">The <code>cloudflare-ddns</code> container has been removed: with the tunnel, no record depends on the public IP.</p>
+        </section>
+
+        <section id="scripts" class="section">
+          <h2><span class="num">10</span>Operational Scripts</h2>
+          <p>All scripts are bash for the Linux server unless noted, run from the repository root, <code>~/homeserver-config</code>.</p>
+
+          <h3>start.sh: container management</h3>
+          <p>
+            The single place to start, stop and inspect containers. Every folder in <code>services/</code> with a <code>docker-compose.yml</code> is a
+            service named after the folder. It works from any directory and never runs anything in <code>scripts/</code>.
+          </p>
+          <p>
+            <code>up</code> (also the default with no arguments, and what the timer runs) first copies <code>.env.example</code> to <code>.env</code> where
+            missing, reads every Compose config and creates missing <code>edge-*</code> networks (internal, except <code>edge-tunnel</code>), and rewrites
+            Traefik's networks overlay. An invalid Compose file stops it before anything starts. Then it runs <code>docker compose up -d</code> in
+            alphabetical order; unchanged containers are left alone, so repeating <code>up</code> is safe. Traefik is always included, because a new service
+            brings a new edge network. On Traefik's first start it creates <code>acme.json</code> with mode 600.
+          </p>
+          <pre data-lang="shell"><code>./start.sh                        # update everything, like the timer
+./start.sh up &lt;service&gt;           # update one service and realign Traefik
+./start.sh up --dry-run           # print what would change, change nothing
+./start.sh down &lt;service&gt;         # stop and remove containers; volumes stay
+./start.sh down --all             # stop every service (explicit on purpose)
+./start.sh restart monitoring     # restart without recreating (reload mounted config)
+./start.sh status                 # state of all containers
+./start.sh logs traefik -f        # last 100 lines, then follow</code></pre>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Exit code</th><th>Meaning</th></tr></thead>
+              <tbody>
+                <tr><td><code>0</code></td><td>Success</td></tr>
+                <tr><td><code>1</code></td><td>At least one Docker command failed (other services still start; failures are listed at the end)</td></tr>
+                <tr><td><code>2</code></td><td>Usage error: unknown service or command, or <code>down</code> without names or <code>--all</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">The sync timer relies on this exit code. Changes to <code>start.sh</code> are tested on the workstation with <code>./ops/test/start-sh.test.sh</code>, which runs it in a bash 5 container with real config parsing and stubbed network and container commands.</p>
+
+          <h3>homeserver-sync.sh: repository sync</h3>
+          <p>
+            Run by <code>homeserver-sync.service</code> from the timer; run by hand only to test. It takes a <code>flock</code> so runs never overlap,
+            fast-forwards to <code>origin/main</code> (refusing local commits or rewritten history), runs <code>./start.sh</code>, and records the commit
+            in <code>.last-applied</code> only on success. If <code>TEXTFILE_DIR</code> points at Node Exporter's textfile collector, it also writes the
+            last successful sync time for a Prometheus alert.
+          </p>
+          <pre data-lang="shell"><code>journalctl -u homeserver-sync.service -n 30 --no-pager   # recent runs
+systemctl list-timers homeserver-sync.timer              # next run
+sudo systemctl stop homeserver-sync.timer                # pause for manual work
+sudo systemctl start homeserver-sync.timer               # resume
+sudo systemctl start homeserver-sync.service             # sync now</code></pre>
+
+          <h3>System backup and restore</h3>
+          <p>The three scripts in <code>scripts/backups/</code> need rclone configured for root with a <code>gdrive</code> remote, and are run by hand.</p>
+          <ul class="checklist">
+            <li><code>init.sh</code>: entry point. With no arguments it makes the others executable and adds the 03:00 cron line (idempotent). <code>backup</code> runs one now; <code>restore</code> runs the cautious restore.</li>
+            <li><code>backup.sh</code>: builds <code>backup_YYYY-MM-DD.tar.gz</code>, uploads it to <code>ServerBackups</code> on Google Drive, deletes the local copy and prunes archives older than 7 days.</li>
+            <li><code>restore.sh</code> (root): lists archives newest first, asks for a number and a second confirmation, extracts into <code>/tmp/server_restore</code>. <code>-s</code> stops all containers and puts data back; <code>-r</code> prints the manual steps for SSH, UFW and Fail2Ban, which it never touches because a mistake there could lock the admin out. <code>init.sh restore</code> uses only <code>-r</code>.</li>
+          </ul>
+          <pre data-lang="shell"><code>sudo ./scripts/backups/restore.sh -s -r   # full restore with summary
+./start.sh                                # bring services back
+sudo rm -rf /tmp/server_restore           # clean up after the manual steps</code></pre>
+
+          <h3>Per-service database backups</h3>
+          <p>
+            A database-backed service ships its own <code>backup/</code> scripts in its service folder, installed by hand in root's cron with absolute
+            paths. The reference implementation has three:
+          </p>
+          <ul class="checklist">
+            <li><strong>backup</strong>: <code>pg_dump</code> from the running Postgres container (restorable onto an empty database), compressed and uploaded to Google Drive with 14-day retention. Optionally mirrors an R2 object bucket to Google Drive, keeping deleted or replaced files for 30 days. Runs every 6 hours.</li>
+            <li><strong>restore</strong>: fetches the newest dump, asks for confirmation, and pipes it into <code>psql</code> in the running container.</li>
+            <li><strong>restore test</strong>: checks the latest dump is under 12 hours old (<code>MAX_AGE_HOURS</code>), restores it into a throwaway port-less Postgres container that stops on the first SQL error, and checks key tables have rows. Its exit code makes it schedulable weekly with an alert on failure.</li>
+          </ul>
+          <pre data-lang="root crontab"><code>0 */6 * * * /home/&lt;admin-user&gt;/homeserver-config/services/&lt;service&gt;/backup/&lt;service&gt;_backup.sh &gt;&gt; .../backup/cron.log 2&gt;&amp;1</code></pre>
+
+          <h3>tf.sh: Terraform without installing it</h3>
+          <p>
+            <code>cloudflare/tf.sh</code> runs Terraform inside the official <code>hashicorp/terraform</code> image at a pinned version, so only Docker is
+            needed and everyone uses the same version. It refuses to start without <code>.env</code> (Cloudflare token and R2 state keys), mounts the
+            folder as the current user so created files stay theirs, and passes all arguments through.
+          </p>
+          <pre data-lang="shell"><code>cd cloudflare
+./tf.sh init -backend-config=backend.hcl   # first time, or after a provider change
+./tf.sh plan                               # show changes, change nothing
+./tf.sh apply                              # apply after reading the plan</code></pre>
+          <div class="callout warning">
+            <strong>Never change Cloudflare from the dashboard.</strong> Every change goes through Terraform, or state and reality drift apart. <code>cloudflare/README.md</code> covers variables and the emergency procedure.
+          </div>
         </section>
       </div>
     </main>
